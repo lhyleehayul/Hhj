@@ -24,6 +24,10 @@ table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}td,th{b
 .choice.selected{border-color:#354f8b;background:#e2e9fb}
 .choice:disabled{opacity:1}
 .note{padding:10px 0;border-bottom:1px solid #e7eaf0}
+.review-card{border:1px solid #e1e6ef;border-radius:12px;padding:12px;margin:10px 0;background:#fff}
+.review-card.correct{border-left:5px solid #26965c}
+.review-card.incorrect{border-left:5px solid #d34c55}
+.review-status{font-weight:750;margin-bottom:6px}
 .photo-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:10px;margin:10px 0}
 .photo-card{background:#f8f9fc;border:1px solid #dfe4ee;border-radius:12px;padding:8px;color:#26334e;text-align:left}
 .photo-card img{width:100%;height:105px;object-fit:cover;border-radius:8px}.photo-card .delete-photo{margin-top:7px;width:100%;padding:7px;background:#fff0f0;color:#a32c35}
@@ -86,6 +90,12 @@ body.exam-mode #testarea{display:block!important}
 </div>
 <div id="feedback" aria-live="polite"></div>
 <div class="row"><button id="check">채점하기</button><button class="secondary" id="next">다음 문제</button></div>
+<div id="reviewArea" class="hidden" style="margin-top:22px">
+  <h2>이번 시험 문제 다시 보기</h2>
+  <p class="small">각 문제에서 내가 고르거나 입력한 답과 정답을 비교할 수 있어요.</p>
+  <div id="reviewList"></div>
+  <button id="backToTop" class="secondary" style="margin-top:12px">시험 결과 맨 위로</button>
+</div>
 </div><div id="result" class="small"></div>
 </section>
 <section class="panel"><h2>3. 학습 통계</h2>
@@ -112,7 +122,8 @@ let selectedMeaning=null,selectedSound=null,answered=false;
 let stats=JSON.parse(localStorage.getItem('hanjaStats')||'{"attempts":0,"correct":0,"byItem":{}}');
 let wrongNotes=JSON.parse(localStorage.getItem('hanjaWrongNotes')||'{}');
 let photoSets=JSON.parse(localStorage.getItem('hanjaPhotoSets')||'[]');
-let activePhotoId=null, testStartedAt=null, activeDifficulty='easy', testRecorded=false; 
+let activePhotoId=null, testStartedAt=null, activeDifficulty='easy', testRecorded=false;
+let reviewAnswers=[];
 let testHistory=JSON.parse(localStorage.getItem('hanjaTestHistory')||'[]');
 const examMode=new URLSearchParams(location.search).get('exam')==='1';
 if(examMode)document.body.classList.add('exam-mode');
@@ -258,7 +269,10 @@ function showQuestion(){
   $('meaningChoices').innerHTML=$('soundChoices').innerHTML=$('hanjaChoices').innerHTML='';
   $('feedback').textContent=`시험 종료 · ${queue.length}문제 중 ${score}개 정답`;
   $('progress').textContent=`${queue.length} / ${queue.length}`;$('left').textContent='남은 문제 0개';
-  finishTest();renderStats();renderWrong();return
+  finishTest();renderStats();renderWrong();renderReview();
+  $('reviewArea').classList.remove('hidden');
+  $('check').classList.add('hidden');$('next').classList.add('hidden');
+  return
  }
  let e=queue[idx].e;
  $('hanja').textContent=activeDifficulty==='medium'?'뜻과 음을 보고 한자를 고르세요':e[0];
@@ -275,6 +289,20 @@ function showQuestion(){
  }else{$('typedMeaning').value='';$('typedSound').value=''}
  $('left').textContent=`남은 문제 ${queue.length-idx}개`;
 }
+function renderReview(){
+ let root=$('reviewList');root.innerHTML='';
+ reviewAnswers.forEach((a,i)=>{
+  let card=document.createElement('div');
+  card.className='review-card '+(a.correct?'correct':'incorrect');
+  let status=a.correct?'✓ 정답':'✕ 오답';
+  card.innerHTML=`<div class="review-status">${status} · ${i+1}번 문제</div>
+    <div style="font-size:27px;font-weight:700;margin:4px 0">${esc(a.hanja)}</div>
+    <div>내 답: ${esc(a.userAnswer)}</div>
+    <div>정답: ${esc(a.meaning)} · ${esc(a.sound)}</div>`;
+  root.append(card);
+ });
+}
+$('backToTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
 $('check').onclick=()=>{
  if(!queue.length||idx>=queue.length||answered)return;
  let e=queue[idx].e,key=e[0],ok=false,details='';
@@ -290,6 +318,11 @@ $('check').onclick=()=>{
   ok=m===norm(e[2])&&snd===norm(e[1]);
  }
  answered=true;
+ let userAnswer='';
+ if(activeDifficulty==='easy') userAnswer=`뜻: ${selectedMeaning} / 음: ${selectedSound}`;
+ else if(activeDifficulty==='medium') userAnswer=`선택한 한자: ${selectedMeaning}`;
+ else userAnswer=`뜻: ${$('typedMeaning').value.trim()} / 음: ${$('typedSound').value.trim()}`;
+ reviewAnswers.push({hanja:e[0],meaning:e[2],sound:e[1],userAnswer,correct:ok,difficulty:activeDifficulty});
  stats.attempts++;stats.byItem[key]=stats.byItem[key]||{attempts:0,correct:0};stats.byItem[key].attempts++;
  if(ok){score++;stats.correct++;stats.byItem[key].correct++;$('feedback').textContent='정답!'}
  else{
@@ -318,7 +351,8 @@ $('quizPhoto').onclick=()=>{
 if(examMode){
  const saved=JSON.parse(localStorage.getItem('hanjaExamSession')||'null');
  if(saved&&Array.isArray(saved.src)&&saved.src.length){
-  activeDifficulty=saved.difficulty||'easy';queue=saved.src;idx=0;score=0;wrong=[];testStartedAt=new Date();testRecorded=false;
+  activeDifficulty=saved.difficulty||'easy';queue=saved.src;idx=0;score=0;wrong=[];reviewAnswers=[];testStartedAt=new Date();testRecorded=false;
+  $('reviewArea').classList.add('hidden');$('check').classList.remove('hidden');$('next').classList.remove('hidden');
   $('testarea').classList.remove('hidden');showQuestion();
  }else{$('testarea').classList.remove('hidden');$('hanja').textContent='시험 정보가 없어요.';$('feedback').textContent='원래 창에서 시험을 다시 시작해 주세요.'}
 }else{renderPhotoShelf();render();}
