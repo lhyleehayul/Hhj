@@ -50,7 +50,7 @@ body.exam-mode #testarea{display:block!important}
 <input id="photos" type="file" accept="image/*" multiple></div>
 <div id="preview"></div>
 <div class="row" style="margin-top:10px"><button id="ocr">사진 글자 인식하기</button><button class="secondary" id="clearPhotos">사진 미리보기 지우기</button></div>
-<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 인식한 한자는 사진별 목록에 자동으로 추가돼요. 잘못 인식된 글자는 목록에서 삭제할 수 있어요. 첫 실행에는 인터넷 연결이 필요합니다.</p>
+<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 한자→뜻→(음) 순서로 추출하고, 내장 참고 사전으로 2차 대조합니다. 참고 사전에 없는 글자는 '확인 필요'로 표시됩니다. 첫 실행에는 인터넷 연결이 필요합니다.</p>
 <div id="ocrstatus" class="small" aria-live="polite"></div>
 <h3 style="margin:18px 0 8px">사진 보관함</h3>
 <p class="small">사진을 올리면 이곳에 사진별로 보관돼요. 사진을 누르면 그 사진에 해당하는 한자만 모아 공부할 수 있어요.</p>
@@ -210,7 +210,7 @@ $('ocr').onclick=async()=>{
    const recognized=result.data.text||'';
    // 전체 텍스트만 이어 붙이지 않고 OCR 단어의 화면 좌표를 이용해 같은 높이의 항목을 먼저 묶는다.
    // 여러 열로 배열된 교재에서 같은 줄의 각 항목을 분리하기 위한 처리다.
-   const parsed=parseWorksheetHanja(recognized,result.data.words||[]);
+   const parsed=parseWorksheetHanja(recognized);
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
@@ -219,7 +219,8 @@ $('ocr').onclick=async()=>{
     parsed.forEach(item=>{
      const [ch,meaning,sound]=item;
      if(set.items.some(e=>e[0]===ch))return;
-     set.items.push([ch,sound,meaning]);addedHere++;
+     const check=verifyWithDictionary(ch,sound,meaning);
+     set.items.push([ch,sound,meaning,check.status,check.detail]);addedHere++;
      if(!entries.some(e=>e[0]===ch))entries.push([ch,sound,meaning]);
     });
     total+=addedHere;
@@ -232,8 +233,8 @@ $('ocr').onclick=async()=>{
   render();
   renderPhotoShelf();
   $('ocrstatus').textContent=total
-   ? `인식 완료: ${processed}장 확인, 뜻과 (음)이 함께 인식된 한자 ${total}개를 자동 등록했어요.`
-   : '사진은 읽었지만 한자·뜻·(음)을 연결하지 못했어요. 여러 열의 책 배열을 고려해 OCR 단어의 위치와 같은 높이의 글자를 묶어 분석했지만, 인식 결과에 괄호 속 음이 잡히지 않았을 수 있어요. 확인되지 않은 글자는 임의로 등록하지 않았어요.';
+   ? `인식 완료: ${processed}장 확인, 한자→뜻→(음) 순서로 ${total}개를 추출했어요. 사진별 목록에서 사전 2차 검증 결과도 확인해 주세요.`
+   : '사진 글자는 읽었지만 한자→뜻→(음) 순서의 항목을 찾지 못했어요. OCR 원문을 확인해 괄호와 글자가 제대로 읽혔는지 살펴봐 주세요. 확인되지 않은 글자는 임의로 등록하지 않았어요.';
   if(photos.length){
    const f=photos[0],key=f.name+'|'+f.size+'|'+f.lastModified,set=photoSets.find(x=>x.fileKey===key);
    if(set)openPhoto(set.id);
@@ -243,36 +244,25 @@ $('ocr').onclick=async()=>{
   $('ocrstatus').textContent='인식 실패: '+(err&&err.message?err.message:String(err))+' / 브라우저에서 외부 OCR 파일 다운로드가 차단됐을 수 있어요. Chrome에서 다시 시도해 주세요.';
  }
 };
-function parseWorksheetHanja(text,words=[]){
+function parseWorksheetHanja(text){
  const out=[],seen=new Set();
+ // The expected book pattern is strictly: Hanja -> Korean meaning -> (one-syllable sound).
+ // OCR line breaks and spaces are treated as separators; screen coordinates are not used.
+ const stream=String(text||'')
+  .replace(/[＊*•·|｜]/g,' ')
+  .replace(/[（]/g,'(').replace(/[）]/g,')')
+  .replace(/\r?\n/g,' ')
+  .replace(/[ \t]+/g,' ')
+  .trim();
  const hanja='[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]';
- const addFromLine=line=>{
-  // 공백·OCR 줄바꿈·괄호 주변 간격을 허용한다.
-  const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣\\s]{0,16}?)\\s*[（(]\\s*([가-힣])\\s*[）)]','g');
-  let m;
-  while((m=re.exec(line))!==null){
-   const h=m[1],meaning=m[2].replace(/\s+/g,'').trim(),sound=m[3];
-   if(!meaning||meaning.length>9||seen.has(h))continue;
-   // 제목·설명 문장에 섞인 한자를 줄이기 위해 짧은 뜻 + 괄호 속 한 음 조건을 모두 요구한다.
-   seen.add(h);out.push([h,meaning,sound]);
-  }
- };
- // 1) Tesseract 단어 좌표로 같은 가로줄을 묶는다. 각 열의 항목이 한 줄에 나란히 놓인 책에 적합하다.
- const usable=words.filter(w=>w&&w.text&&w.bbox&&String(w.text).trim());
- if(usable.length){
-  const sorted=usable.map(w=>({text:String(w.text).trim(),x:(w.bbox.x0+w.bbox.x1)/2,y:(w.bbox.y0+w.bbox.y1)/2,h:Math.max(1,w.bbox.y1-w.bbox.y0)}))
-   .sort((a,b)=>a.y-b.y||a.x-b.x);
-  const rows=[];
-  for(const w of sorted){
-   let row=rows.find(r=>Math.abs(r.y-w.y)<=Math.max(12,Math.min(30,(r.h+w.h)*0.65)));
-   if(!row){row={y:w.y,h:w.h,items:[]};rows.push(row)}
-   row.items.push(w);row.y=row.items.reduce((n,v)=>n+v.y,0)/row.items.length;row.h=Math.max(row.h,w.h);
-  }
-  rows.forEach(r=>addFromLine(r.items.sort((a,b)=>a.x-b.x).map(v=>v.text).join(' ')));
- }
- // 2) 좌표 정보가 부족하거나 OCR 단어가 분리된 경우 원문 줄 단위로 재시도한다.
- if(!out.length){
-  String(text||'').split(/\r?\n/).forEach(line=>addFromLine(line.replace(/[＊*•·|｜]/g,' ')));
+ const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣 ,·;]{0,22}?)\\s*\\(\\s*([가-힣])\\s*\\)','g');
+ let m;
+ while((m=re.exec(stream))!==null){
+  const h=m[1],meaning=m[2].replace(/[\s,;·]+/g,' ').trim(),sound=m[3];
+  if(!meaning||meaning.length>18||seen.has(h))continue;
+  // Reject fragments that look like section headings or page labels.
+  if(/^(신습한자|함께성장하는|오늘의행사)$/.test(meaning.replace(/\s/g,'')))continue;
+  seen.add(h);out.push([h,meaning,sound]);
  }
  return out;
 }
@@ -318,6 +308,61 @@ const HANJA_GLOSSARY={
  '說':['설','말씀, 기쁘다'],'則':['칙','법칙, 곧'],'恥':['치','부끄럽다'],
  '螢':['형','반딧불이'],'當':['당','마땅하다'],'盡':['진','다하다'],'雪':['설','눈'],'是':['시','이다']
 };
+// Offline reference dictionary for second-pass verification.
+// Meanings include common textbook glosses; unlisted characters are marked "사전 확인 필요".
+const HANJA_REFERENCE={
+ '矛':{sound:'모',meanings:['창']},
+ '利':{sound:'리',meanings:['이롭다']},
+ '尾':{sound:'미',meanings:['꼬리']},
+ '盾':{sound:'순',meanings:['방패']},
+ '朝':{sound:'조',meanings:['아침']},
+ '生':{sound:'생',meanings:['나다','살다']},
+ '蛇':{sound:'사',meanings:['뱀']},
+ '三':{sound:'삼',meanings:['셋','삼']},
+ '信':{sound:'신',meanings:['믿다']},
+ '漁':{sound:'어',meanings:['고기잡다','고기 잡다']},
+ '暮':{sound:'모',meanings:['저물다']},
+ '夫':{sound:'부',meanings:['남편','사내']},
+ '四':{sound:'사',meanings:['넷']},
+ '學':{sound:'학',meanings:['배우다']},
+ '愚':{sound:'우',meanings:['어리석다']},
+ '而':{sound:'이',meanings:['말잇다','말 잇다']},
+ '公':{sound:'공',meanings:['공평하다']},
+ '移':{sound:'이',meanings:['옮기다']},
+ '習':{sound:'습',meanings:['익히다']},
+ '甘':{sound:'감',meanings:['달다']},
+ '不':{sound:'불',meanings:['아니다']},
+ '說':{sound:'설',meanings:['말씀','기쁘다']},
+ '則':{sound:'칙',meanings:['법칙','곧']},
+ '恥':{sound:'치',meanings:['부끄럽다']},
+ '螢':{sound:'형',meanings:['반딧불이']},
+ '益':{sound:'익',meanings:['이롭다','더하다']},
+ '盡':{sound:'진',meanings:['다하다']},
+ '雪':{sound:'설',meanings:['눈']},
+ '當':{sound:'당',meanings:['마땅하다']},
+ '是':{sound:'시',meanings:['이다','이']},
+ '雨':{sound:'우',meanings:['비']},
+ '木':{sound:'목',meanings:['나무']},
+ '水':{sound:'수',meanings:['물']},
+ '火':{sound:'화',meanings:['불']},
+ '山':{sound:'산',meanings:['메','산']},
+ '日':{sound:'일',meanings:['날','해']},
+ '月':{sound:'월',meanings:['달']},
+ '人':{sound:'인',meanings:['사람']},
+ '口':{sound:'구',meanings:['입']},
+ '大':{sound:'대',meanings:['크다']},
+ '小':{sound:'소',meanings:['작다']}
+};
+function verifyWithDictionary(h,sound,meaning){
+ const ref=HANJA_REFERENCE[h];
+ if(!ref)return {status:'확인 필요',detail:'내장 참고 사전에 없는 한자'};
+ const sameSound=norm(ref.sound)===norm(sound);
+ const sameMeaning=ref.meanings.some(v=>norm(v)===norm(meaning));
+ if(sameSound&&sameMeaning)return {status:'사전 일치',detail:'한자·음·뜻이 참고 사전과 일치'};
+ if(!sameSound&&!sameMeaning)return {status:'불일치',detail:`사전: ${ref.meanings.join(' / ')} · ${ref.sound}`};
+ if(!sameSound)return {status:'음 확인 필요',detail:`사전 음: ${ref.sound}`};
+ return {status:'뜻 확인 필요',detail:`사전 뜻: ${ref.meanings.join(' / ')}`};
+}
 function renderPhotoItems(){
  let set=photoSets.find(x=>x.id===activePhotoId);if(!set)return;
  let root=$('photoItems');root.innerHTML='';
@@ -328,11 +373,22 @@ function renderPhotoItems(){
   tr.innerHTML=`<td><input aria-label="한자 수정" value="${esc(e[0])}" style="width:58px"></td><td><input aria-label="음 입력" value="${esc(e[1])}" placeholder="음"></td><td><input aria-label="뜻 입력" value="${esc(e[2])}" placeholder="뜻"></td><td><button class="danger">삭제</button></td>`;
   [0,1,2].forEach(j=>tr.children[j].querySelector('input').addEventListener('change',ev=>{
    set.items[i][j]=ev.target.value.trim();
+   const check=verifyWithDictionary(set.items[i][0],set.items[i][1],set.items[i][2]);
+   set.items[i][3]=check.status;set.items[i][4]=check.detail;
    localStorage.setItem('hanjaPhotoSets',JSON.stringify(photoSets));
+   renderPhotoItems();
    renderPhotoShelf();
   }));
   tr.querySelector('button').onclick=()=>{set.items.splice(i,1);persistPhotos();renderPhotoItems()};
   t.append(tr);
+  if(e[3]){
+   let statusRow=document.createElement('tr');
+   let statusCell=document.createElement('td');statusCell.colSpan=4;
+   statusCell.className='small';
+   statusCell.textContent='사전 2차 검증: '+e[3]+(e[4]?' · '+e[4]:'');
+   statusCell.style.color=e[3]==='사전 일치'?'#16804a':(e[3]==='불일치'?'#b33a42':'#8a6417');
+   statusRow.append(statusCell);t.append(statusRow);
+  }
  });
  root.append(t);
  let complete=set.items.filter(e=>e[0]&&e[1]&&e[2]).length;
