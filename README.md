@@ -1,2 +1,305 @@
-# Hhj
-J
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>한자 랜덤 테스트</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;color:#202534;background:#f4f6fa}
+*{box-sizing:border-box}body{margin:0;padding:18px}.wrap{max-width:850px;margin:auto}
+header,.panel,.quiz{background:white;border:1px solid #e2e6ef;border-radius:18px;padding:20px;margin-bottom:14px}
+h1{margin:0 0 6px;font-size:25px}p{color:#626b7c;line-height:1.55;margin:6px 0}
+button,.filebtn{border:0;border-radius:11px;padding:11px 15px;background:#293b68;color:white;font-weight:650;cursor:pointer}
+button.secondary{background:#e9edf5;color:#26334e}button.danger{background:#fff0f0;color:#a32c35}
+input,textarea,select{font:inherit;border:1px solid #cfd5e1;border-radius:9px;padding:9px;width:100%;background:white}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.row>*{flex:1}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.pill{background:#eef2fa;border-radius:20px;padding:6px 11px;font-size:13px}
+#drop{border:2px dashed #aab6cc;border-radius:14px;padding:18px;text-align:center;background:#fafbfe}
+#preview{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#preview img{width:90px;height:100px;object-fit:cover;border-radius:8px;border:1px solid #ddd}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}td,th{border-bottom:1px solid #e7eaf0;padding:8px;text-align:left}td input{min-width:65px}
+#hanja{font-size:76px;font-family:"Noto Serif CJK KR","Batang",serif;text-align:center;padding:28px 8px 12px}
+.answergrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.answergrid label{font-size:13px;color:#626b7c}.answergrid input{margin-top:5px}
+#feedback{font-weight:700;min-height:25px;margin:12px 0}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
+.choice{background:#edf1f8;color:#26334e;border:2px solid transparent;text-align:left;min-height:44px}
+.choice.selected{border-color:#354f8b;background:#e2e9fb}
+.choice:disabled{opacity:1}
+.note{padding:10px 0;border-bottom:1px solid #e7eaf0}
+.photo-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:10px;margin:10px 0}
+.photo-card{background:#f8f9fc;border:1px solid #dfe4ee;border-radius:12px;padding:8px;color:#26334e;text-align:left}
+.photo-card img{width:100%;height:105px;object-fit:cover;border-radius:8px}.photo-card .delete-photo{margin-top:7px;width:100%;padding:7px;background:#fff0f0;color:#a32c35}
+.photo-detail{border:1px solid #dfe4ee;background:#fafbfe;border-radius:14px;padding:12px;margin:12px 0}
+.small{font-size:12px;color:#727b8b}.hidden{display:none!important}
+@media(max-width:520px){body{padding:10px}.answergrid{grid-template-columns:1fr}header,.panel,.quiz{padding:15px}}
+</style>
+</head>
+<body><div class="wrap">
+<header><h1>漢字 한자 랜덤 테스트</h1><p>사진을 여러 장 올리고, 한자를 무작위로 뽑아 뜻과 음을 맞혀 보세요.</p>
+<div class="stats"><span class="pill" id="count">등록 한자 0개</span><span class="pill" id="left">남은 문제 0개</span></div></header>
+
+<section class="panel">
+<h2>1. 사진 등록 및 한자 추가</h2>
+<div id="drop"><b>사진을 선택하거나 여기에 끌어다 놓으세요.</b><p>여러 장을 한꺼번에 선택할 수 있고, 횟수 제한 없이 추가할 수 있어요.</p>
+<input id="photos" type="file" accept="image/*" multiple></div>
+<div id="preview"></div>
+<div class="row" style="margin-top:10px"><button id="ocr">사진 글자 인식하기</button><button class="secondary" id="clearPhotos">사진 미리보기 지우기</button></div>
+<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 한자·한글 인식 결과가 틀릴 수 있으므로 아래 목록에서 반드시 확인하고 수정하세요. 첫 실행에는 인터넷 연결이 필요합니다.</p>
+<div id="ocrstatus" class="small" aria-live="polite"></div>
+<h3 style="margin:18px 0 8px">사진 보관함</h3>
+<p class="small">사진을 올리면 이곳에 사진별로 보관돼요. 사진을 누르면 그 사진에 해당하는 한자만 모아 공부할 수 있어요.</p>
+<div id="photoShelf" class="photo-shelf"></div>
+<div id="photoDetail" class="hidden photo-detail">
+  <div class="row"><b id="photoTitle">사진 학습</b><button class="secondary" id="closePhoto">보관함으로</button></div>
+  <img id="activePhoto" alt="선택한 학습 사진" style="width:100%;max-height:330px;object-fit:contain;background:#f4f6fa;border-radius:12px">
+  <p class="small">이 사진에 포함된 한자 목록</p>
+  <div id="photoItems"></div>
+  <div class="row"><input id="photoH" placeholder="한자"><input id="photoS" placeholder="음"><input id="photoM" placeholder="뜻"></div>
+  <button id="addToPhoto" style="margin-top:8px">이 사진에 한자 추가</button>
+  <button id="quizPhoto" class="secondary" style="margin-top:8px">이 사진으로 시험 보기</button>
+</div>
+<div class="row" style="margin-top:16px"><input id="newH" placeholder="한자 예: 學"><input id="newS" placeholder="음 예: 학"><input id="newM" placeholder="뜻 예: 배우다"></div>
+<button id="add" style="margin-top:9px">한자 직접 추가</button>
+<div id="entries"></div>
+</section>
+
+<section class="quiz">
+<h2>2. 시험 보기</h2>
+<div class="row"><label>난이도<select id="difficulty"><option value="easy">쉬움 · 한자 보고 뜻·음 객관식</option><option value="medium">중간 · 뜻·음 보고 한자 객관식</option><option value="hard">어려움 · 한자 보고 뜻·음 주관식</option></select></label><label>문제 범위<select id="range"><option value="all">전체 한자</option><option value="wrong">최근 오답만</option></select></label><label>문제 순서<select id="order"><option value="shuffle">무작위 섞기</option><option value="normal">등록 순서</option></select></label></div>
+<button id="start" style="margin-top:12px">시험 시작 / 다시 섞기</button>
+<div id="testarea" class="hidden">
+<div class="stats"><span class="pill" id="progress">1 / 1</span><span class="pill" id="score">정답 0개</span></div>
+<div id="hanja">學</div>
+<div id="promptText" class="small" style="text-align:center;font-weight:700;margin-bottom:12px"></div>
+<div id="easyArea" class="answergrid">
+  <div><b>뜻을 선택하세요</b><div id="meaningChoices" class="choices"></div></div>
+  <div><b>음을 선택하세요</b><div id="soundChoices" class="choices"></div></div>
+</div>
+<div id="mediumArea" class="hidden">
+  <b>알맞은 한자를 선택하세요.</b><div id="hanjaChoices" class="choices"></div>
+</div>
+<div id="hardArea" class="hidden answergrid">
+  <label>뜻<input id="typedMeaning" autocomplete="off" placeholder="뜻을 입력하세요"></label>
+  <label>음<input id="typedSound" autocomplete="off" placeholder="음을 입력하세요"></label>
+</div>
+<div id="feedback" aria-live="polite"></div>
+<div class="row"><button id="check">채점하기</button><button class="secondary" id="next">다음 문제</button></div>
+</div><div id="result" class="small"></div>
+</section>
+<section class="panel"><h2>3. 학습 통계</h2>
+<div class="stats" id="stats"></div>
+<h3>취약 한자 분석</h3><div id="weakAnalysis"></div>
+<h3>최근 시험 기록</h3><div id="testHistory"></div>
+<p class="small">시험별 점수와 정답률, 한자별 정답률을 자동으로 기록합니다.</p></section>
+<section class="panel"><h2>4. 오답노트</h2>
+<div class="row"><button id="wrongTest">오답만 다시 시험 보기</button><button class="secondary" id="clearWrong">오답 기록 초기화</button></div>
+<div id="wrongNotes"></div>
+</section>
+<p class="small">등록한 한자 목록과 진행 기록은 이 기기의 브라우저 저장 공간에 보관됩니다. 브라우저 데이터 삭제 또는 다른 기기 사용 시 사라질 수 있으니 목록 내보내기로 백업하세요.</p>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let entries=JSON.parse(localStorage.getItem('hanjaEntries')||'null')||[
+['學','학','배우다'],['愚','우','어리석다'],['而','이','말잇다'],['公','공','공평하다; 사람에 대한 공정'],
+['移','이','옮기다'],['習','습','익히다'],['甘','감','달다'],['不','불','아니다'],
+['說','설','말씀; 기쁘다'],['則','칙','법칙; 곧'],['恥','치','부끄럽다'],['螢','형','반딧불이'],
+['益','익','다하다'],['雪','설','눈'],['當','당','마땅하다'],['是','시','이(다)']
+];
+let photos=[],queue=[],idx=0,score=0,wrong=[];
+let selectedMeaning=null,selectedSound=null,answered=false;
+let stats=JSON.parse(localStorage.getItem('hanjaStats')||'{"attempts":0,"correct":0,"byItem":{}}');
+let wrongNotes=JSON.parse(localStorage.getItem('hanjaWrongNotes')||'{}');
+let photoSets=JSON.parse(localStorage.getItem('hanjaPhotoSets')||'[]');
+let activePhotoId=null, testStartedAt=null, activeDifficulty='easy', testRecorded=false; 
+let testHistory=JSON.parse(localStorage.getItem('hanjaTestHistory')||'[]');
+function saveStats(){localStorage.setItem('hanjaStats',JSON.stringify(stats));localStorage.setItem('hanjaWrongNotes',JSON.stringify(wrongNotes));renderStats()}
+function render(){
+ $('count').textContent=`등록 한자 ${entries.length}개`;$('left').textContent=`남은 문제 ${queue.length?Math.max(0,queue.length-idx):0}개`;
+ $('entries').innerHTML='';
+ if(entries.length){
+  let table=document.createElement('table');table.innerHTML='<thead><tr><th>한자</th><th>음</th><th>뜻</th><th></th></tr></thead>';
+  let body=document.createElement('tbody');
+  entries.forEach((e,i)=>{let tr=document.createElement('tr');tr.innerHTML=`<td><input aria-label="한자" value="${esc(e[0])}"></td><td><input aria-label="음" value="${esc(e[1])}"></td><td><input aria-label="뜻" value="${esc(e[2])}"></td><td><button class="danger">삭제</button></td>`;
+   [0,1,2].forEach(j=>tr.children[j].querySelector('input').addEventListener('change',ev=>{e[j]=ev.target.value.trim();save()}));
+   tr.querySelector('button').onclick=()=>{entries.splice(i,1);save()};body.append(tr)});
+  table.append(body);$('entries').append(table);
+  let exp=document.createElement('button');exp.textContent='목록 내보내기';exp.className='secondary';exp.style.marginTop='10px';exp.onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(entries,null,2)],{type:'application/json'}));a.download='한자목록.json';a.click();URL.revokeObjectURL(a.href)};$('entries').append(exp);
+ }
+ renderStats();renderWrong();
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('add').onclick=()=>{let h=$('newH').value.trim(),s=$('newS').value.trim(),m=$('newM').value.trim();if(!h||!s||!m){alert('한자, 음, 뜻을 모두 입력해 주세요.');return}entries.push([h,s,m]);$('newH').value=$('newS').value=$('newM').value='';save()};
+$('photos').onchange=async e=>{
+ const files=Array.from(e.target.files).filter(f=>f.type.startsWith('image/'));
+ photos.push(...files);showPhotos();
+ for(const f of files){
+  const data=await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f)});
+  photoSets.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name.replace(/\.[^.]+$/,''),data,items:[]});
+ }
+ persistPhotos();e.target.value='';
+};
+function showPhotos(){$('preview').innerHTML='';photos.forEach(f=>{let im=document.createElement('img');im.src=URL.createObjectURL(f);im.alt=f.name;$('preview').append(im)});$('ocrstatus').textContent=`선택된 사진 ${photos.length}장`}
+$('clearPhotos').onclick=()=>{photos=[];showPhotos();$('ocrstatus').textContent='사진 선택이 지워졌습니다.'};
+$('drop').ondragover=e=>{e.preventDefault()};$('drop').ondrop=e=>{e.preventDefault();photos.push(...Array.from(e.dataTransfer.files).filter(f=>f.type.startsWith('image/')));showPhotos()};
+$('ocr').onclick=async()=>{
+ if(!photos.length){alert('먼저 사진을 선택해 주세요.');return}
+ $('ocrstatus').textContent='OCR 엔진을 불러오는 중입니다…';
+ try{
+  if(!window.Tesseract){await new Promise((ok,no)=>{let s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=ok;s.onerror=no;document.head.append(s)})}
+  const worker=await Tesseract.createWorker('kor+chi_sim',1,{logger:m=>{$('ocrstatus').textContent=m.status+(m.progress?' '+Math.round(m.progress*100)+'%':'')}});
+  let all='';
+  for(let i=0;i<photos.length;i++){ $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;let r=await worker.recognize(photos[i]);all+='\n'+r.data.text}
+  await worker.terminate();
+  $('ocrstatus').textContent='인식 완료. 아래 결과는 참고용입니다. 사진 보관함에서 해당 사진을 열고, 인식된 내용을 확인해 한자·음·뜻을 연결해 주세요.';
+  $('ocrstatus').textContent+='\n'+all.slice(0,1800);
+  $('ocrstatus').style.whiteSpace='pre-wrap';
+ }catch(e){$('ocrstatus').textContent='인식 엔진을 불러오지 못했습니다. 인터넷 연결을 확인하거나 한자를 직접 입력해 주세요.'}
+};
+function norm(v){return String(v||'').toLowerCase().replace(/\s/g,'').replace(/[.,，、。]/g,'')}
+function optionsFor(kind,correct){
+ let vals=[correct];
+ let pool=[...new Set(entries.map(e=>e[kind]).filter(v=>v&&v!==correct))];
+ pool.sort(()=>Math.random()-.5);
+ vals.push(...pool.slice(0,3));
+ while(vals.length<4) vals.push(kind===1?'다른 음'+(vals.length+1):'다른 뜻'+(vals.length+1));
+ return vals.sort(()=>Math.random()-.5);
+}
+function drawChoices(id,vals,selectedSetter){
+ let root=$(id);root.innerHTML='';
+ vals.forEach(v=>{let b=document.createElement('button');b.className='choice';b.textContent=v;b.onclick=()=>{if(answered)return;[...root.children].forEach(x=>x.classList.remove('selected'));b.classList.add('selected');selectedSetter(v)};root.append(b)});
+}
+function persistPhotos(){localStorage.setItem('hanjaPhotoSets',JSON.stringify(photoSets));renderPhotoShelf()}
+function renderPhotoShelf(){
+ let root=$('photoShelf');if(!root)return;root.innerHTML='';
+ if(!photoSets.length){root.innerHTML='<p class="small">아직 보관된 사진이 없어요. 위에서 사진을 추가해 주세요.</p>';return}
+ photoSets.forEach((set,i)=>{
+  let card=document.createElement('div');card.className='photo-card';
+  let open=document.createElement('button');open.className='photo-card';open.style.width='100%';
+  open.innerHTML=`<img src="${set.data}" alt=""><b>${esc(set.name||'학습 사진 '+(i+1))}</b><div class="small">등록 한자 ${set.items.length}개</div>`;
+  open.onclick=()=>openPhoto(set.id);
+  let del=document.createElement('button');del.className='delete-photo';del.textContent='사진 삭제';del.onclick=()=>{
+   if(!confirm('이 사진과 사진에 연결된 한자 목록을 삭제할까요?'))return;
+   photoSets=photoSets.filter(x=>x.id!==set.id);
+   if(activePhotoId===set.id){activePhotoId=null;$('photoDetail').classList.add('hidden')}
+   persistPhotos();
+  };
+  card.append(open,del);root.append(card);
+ });
+}
+function openPhoto(id){
+ activePhotoId=id;let set=photoSets.find(x=>x.id===id);if(!set)return;
+ $('photoDetail').classList.remove('hidden');$('activePhoto').src=set.data;$('photoTitle').textContent=set.name;
+ renderPhotoItems();$('photoDetail').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function renderPhotoItems(){
+ let set=photoSets.find(x=>x.id===activePhotoId);if(!set)return;
+ let root=$('photoItems');root.innerHTML='';
+ if(!set.items.length){root.innerHTML='<p class="small">이 사진에 연결된 한자가 아직 없어요. 아래에서 추가하거나 OCR 결과를 확인해 입력하세요.</p>';return}
+ let t=document.createElement('table');t.innerHTML='<tr><th>한자</th><th>음</th><th>뜻</th><th></th></tr>';
+ set.items.forEach((e,i)=>{let tr=document.createElement('tr');tr.innerHTML=`<td>${esc(e[0])}</td><td>${esc(e[1])}</td><td>${esc(e[2])}</td><td><button class="danger">삭제</button></td>`;tr.querySelector('button').onclick=()=>{set.items.splice(i,1);persistPhotos();renderPhotoItems()};t.append(tr)});root.append(t);
+}
+function renderStats(){
+ if(!$('stats'))return;
+ let pct=stats.attempts?Math.round(stats.correct/stats.attempts*100):0;
+ $('stats').innerHTML=`<span class="pill">총 풀이 ${stats.attempts}회</span><span class="pill">정답 ${stats.correct}회</span><span class="pill">정답률 ${pct}%</span><span class="pill">오답 한자 ${Object.keys(wrongNotes).length}개</span>`;
+ let weak=$('weakAnalysis'),hist=$('testHistory');
+ if(weak){let rows=Object.entries(stats.byItem||{}).map(([k,v])=>({k,...v,p:v.attempts?Math.round(v.correct/v.attempts*100):0})).sort((a,b)=>a.p-b.p);
+  weak.innerHTML=rows.length?rows.slice(0,8).map(x=>`<div class="note"><b>${esc(x.k)}</b>　정답률 ${x.p}% <span class="small">(${x.correct}/${x.attempts})</span></div>`).join(''):'<p class="small">아직 분석할 기록이 없습니다.</p>';}
+ if(hist){hist.innerHTML=testHistory.length?testHistory.slice(0,10).map(x=>`<div class="note">${esc(x.date)} · ${x.score}/${x.total}개 정답 · ${x.rate}%</div>`).join(''):'<p class="small">아직 완료한 시험이 없습니다.</p>';}
+}
+function renderWrong(){
+ if(!$('wrongNotes'))return;
+ let root=$('wrongNotes');root.innerHTML='';
+ let keys=Object.keys(wrongNotes);
+ if(!keys.length){root.innerHTML='<p class="small">아직 오답이 없습니다. 시험을 풀면 여기에 자동으로 쌓입니다.</p>';return}
+ keys.forEach(k=>{let n=wrongNotes[k],e=entries.find(x=>x[0]===k);let d=document.createElement('div');d.className='note';
+ d.innerHTML=`<b style="font-size:25px">${esc(k)}</b>　${esc(n.sound||e?.[1]||'')} · ${esc(n.meaning||e?.[2]||'')}<div class="small">오답 ${n.misses||0}회 · 최근 기록: ${esc(n.last||'')}</div>`;
+ root.append(d)});
+}
+function begin(src){
+ if(!src.length){alert('시험 볼 한자가 없습니다. 먼저 한자를 등록해 주세요.');return}
+ if($('order').value==='shuffle')src.sort(()=>Math.random()-.5);
+ queue=src;idx=0;score=0;wrong=[];testStartedAt=new Date();testRecorded=false;
+ activeDifficulty=$('difficulty').value;
+ $('result').textContent='';$('testarea').classList.remove('hidden');showQuestion();
+}
+$('start').onclick=()=>{
+ let src=entries.map((e,i)=>({e,i}));
+ if($('range').value==='wrong')src=src.filter(x=>wrongNotes[x.e[0]]);
+ begin(src);
+};
+$('wrongTest').onclick=()=>begin(entries.map((e,i)=>({e,i})).filter(x=>wrongNotes[x.e[0]]));
+function finishTest(){
+ if(testRecorded)return;testRecorded=true;
+ let total=queue.length,rate=total?Math.round(score/total*100):0;
+ testHistory.unshift({date:new Date().toLocaleString('ko-KR'),score,total,rate,difficulty:activeDifficulty});
+ testHistory=testHistory.slice(0,30);localStorage.setItem('hanjaTestHistory',JSON.stringify(testHistory));
+ renderStats();
+}
+function showQuestion(){
+ selectedMeaning=selectedSound=null;answered=false;
+ $('easyArea').classList.toggle('hidden',activeDifficulty!=='easy');
+ $('mediumArea').classList.toggle('hidden',activeDifficulty!=='medium');
+ $('hardArea').classList.toggle('hidden',activeDifficulty!=='hard');
+ if(idx>=queue.length){
+  $('hanja').textContent='완료!';$('promptText').textContent='';
+  $('meaningChoices').innerHTML=$('soundChoices').innerHTML=$('hanjaChoices').innerHTML='';
+  $('feedback').textContent=`시험 종료 · ${queue.length}문제 중 ${score}개 정답`;
+  $('progress').textContent=`${queue.length} / ${queue.length}`;$('left').textContent='남은 문제 0개';
+  finishTest();renderStats();renderWrong();return
+ }
+ let e=queue[idx].e;
+ $('hanja').textContent=activeDifficulty==='medium'?'뜻과 음을 보고 한자를 고르세요':e[0];
+ $('promptText').textContent=activeDifficulty==='medium'?`${e[2]} · ${e[1]}`:'';
+ $('feedback').textContent='';
+ $('progress').textContent=`${idx+1} / ${queue.length}`;$('score').textContent=`이번 시험 정답 ${score}개`;
+ if(activeDifficulty==='easy'){
+  drawChoices('meaningChoices',optionsFor(2,e[2]),v=>selectedMeaning=v);
+  drawChoices('soundChoices',optionsFor(1,e[1]),v=>selectedSound=v);
+ }else if(activeDifficulty==='medium'){
+  let vals=[e[0],...queue.map(x=>x.e[0]).filter(v=>v!==e[0])].filter((v,i,a)=>a.indexOf(v)===i).sort(()=>Math.random()-.5).slice(0,4);
+  while(vals.length<4)vals.push(['山','水','木','火','口','日'][vals.length]);
+  drawChoices('hanjaChoices',vals,v=>selectedMeaning=v);
+ }else{$('typedMeaning').value='';$('typedSound').value=''}
+ $('left').textContent=`남은 문제 ${queue.length-idx}개`;
+}
+$('check').onclick=()=>{
+ if(!queue.length||idx>=queue.length||answered)return;
+ let e=queue[idx].e,key=e[0],ok=false,details='';
+ if(activeDifficulty==='easy'){
+  if(selectedMeaning===null||selectedSound===null){$('feedback').textContent='뜻과 음을 각각 하나씩 선택해 주세요.';return}
+  let okM=norm(selectedMeaning)===norm(e[2]),okS=norm(selectedSound)===norm(e[1]);ok=okM&&okS;
+ }else if(activeDifficulty==='medium'){
+  if(selectedMeaning===null){$('feedback').textContent='한자를 하나 선택해 주세요.';return}
+  ok=selectedMeaning===e[0];
+ }else{
+  let m=norm($('typedMeaning').value),snd=norm($('typedSound').value);
+  if(!m||!snd){$('feedback').textContent='뜻과 음을 모두 입력해 주세요.';return}
+  ok=m===norm(e[2])&&snd===norm(e[1]);
+ }
+ answered=true;
+ stats.attempts++;stats.byItem[key]=stats.byItem[key]||{attempts:0,correct:0};stats.byItem[key].attempts++;
+ if(ok){score++;stats.correct++;stats.byItem[key].correct++;$('feedback').textContent='정답!'}
+ else{
+  wrong.push(queue[idx].i);
+  wrongNotes[key]=wrongNotes[key]||{sound:e[1],meaning:e[2],misses:0};
+  wrongNotes[key].sound=e[1];wrongNotes[key].meaning=e[2];wrongNotes[key].misses++;wrongNotes[key].last=new Date().toLocaleDateString('ko-KR');
+  $('feedback').textContent=`오답 · 정답은 ${e[0]} (${e[2]}, ${e[1]})`;
+ }
+ [...$('meaningChoices').children,...$('soundChoices').children,...$('hanjaChoices').children].forEach(b=>b.disabled=true);
+ $('score').textContent=`이번 시험 정답 ${score}개`;saveStats();renderWrong();
+};
+$('next').onclick=()=>{if(idx<queue.length)idx++;showQuestion()};
+$('clearWrong').onclick=()=>{if(confirm('오답노트의 기록을 모두 지울까요?')){wrongNotes={};saveStats();renderWrong()}};
+$('closePhoto').onclick=()=>{$('photoDetail').classList.add('hidden');activePhotoId=null};
+$('addToPhoto').onclick=()=>{
+ let set=photoSets.find(x=>x.id===activePhotoId);if(!set)return;
+ let h=$('photoH').value.trim(),s=$('photoS').value.trim(),m=$('photoM').value.trim();
+ if(!h||!s||!m){alert('한자, 음, 뜻을 모두 입력해 주세요.');return}
+ set.items.push([h,s,m]);$('photoH').value=$('photoS').value=$('photoM').value='';
+ persistPhotos();renderPhotoItems();
+};
+$('quizPhoto').onclick=()=>{
+ let set=photoSets.find(x=>x.id===activePhotoId);if(!set||!set.items.length){alert('이 사진에 한자를 먼저 등록해 주세요.');return}
+ begin(set.items.map((e,i)=>({e,i})));
+};
+renderPhotoShelf();render();
+</script></body></html>
