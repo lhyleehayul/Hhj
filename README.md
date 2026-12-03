@@ -149,7 +149,7 @@ $('photos').onchange=async e=>{
  photos.push(...files);showPhotos();
  for(const f of files){
   const data=await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f)});
-  photoSets.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name.replace(/\.[^.]+$/,''),data,items:[]});
+  photoSets.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name.replace(/\.[^.]+$/,''),fileKey:f.name+'|'+f.size+'|'+f.lastModified,data,items:[],ocrText:''});
  }
  persistPhotos();e.target.value='';
 };
@@ -158,17 +158,36 @@ $('clearPhotos').onclick=()=>{photos=[];showPhotos();$('ocrstatus').textContent=
 $('drop').ondragover=e=>{e.preventDefault()};$('drop').ondrop=e=>{e.preventDefault();photos.push(...Array.from(e.dataTransfer.files).filter(f=>f.type.startsWith('image/')));showPhotos()};
 $('ocr').onclick=async()=>{
  if(!photos.length){alert('먼저 사진을 선택해 주세요.');return}
- $('ocrstatus').textContent='OCR 엔진을 불러오는 중입니다…';
+ $('ocrstatus').textContent='한자 인식 엔진을 준비하고 있어요. 첫 실행에는 인터넷 연결이 필요합니다.';
  try{
   if(!window.Tesseract){await new Promise((ok,no)=>{let s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=ok;s.onerror=no;document.head.append(s)})}
-  const worker=await Tesseract.createWorker('kor+chi_sim',1,{logger:m=>{$('ocrstatus').textContent=m.status+(m.progress?' '+Math.round(m.progress*100)+'%':'')}});
-  let all='';
-  for(let i=0;i<photos.length;i++){ $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;let r=await worker.recognize(photos[i]);all+='\n'+r.data.text}
+  // Korean + Traditional Chinese models are more suitable for Korean worksheets containing Hanja.
+  const worker=await Tesseract.createWorker('kor+chi_tra',1,{logger:m=>{
+   if(m.status)$('ocrstatus').textContent='인식 준비 중: '+m.status+(m.progress?' '+Math.round(m.progress*100)+'%':'');
+  }});
+  let total=0;
+  for(let i=0;i<photos.length;i++){
+   const f=photos[i];
+   $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
+   const result=await worker.recognize(f);
+   const text=result.data.text||'';
+   const chars=[...new Set(text.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g)||[])];
+   const key=f.name+'|'+f.size+'|'+f.lastModified;
+   const set=photoSets.find(x=>x.fileKey===key);
+   if(set){
+    set.ocrText=text;
+    const existing=new Set(set.items.map(x=>x[0]));
+    chars.forEach(ch=>{if(!existing.has(ch)){set.items.push([ch,'','']);existing.add(ch);total++}});
+   }
+  }
   await worker.terminate();
-  $('ocrstatus').textContent='인식 완료. 아래 결과는 참고용입니다. 사진 보관함에서 해당 사진을 열고, 인식된 내용을 확인해 한자·음·뜻을 연결해 주세요.';
-  $('ocrstatus').textContent+='\n'+all.slice(0,1800);
-  $('ocrstatus').style.whiteSpace='pre-wrap';
- }catch(e){$('ocrstatus').textContent='인식 엔진을 불러오지 못했습니다. 인터넷 연결을 확인하거나 한자를 직접 입력해 주세요.'}
+  localStorage.setItem('hanjaPhotoSets',JSON.stringify(photoSets));
+  renderPhotoShelf();
+  $('ocrstatus').textContent=`인식이 끝났어요. 한자 후보 ${total}개를 사진별 목록에 추가했어요. 인식이 틀린 글자는 수정하거나 삭제하고, 음과 뜻을 채워 주세요.`;
+  if(photoSets.length)openPhoto(photoSets[photoSets.length-photos.length].id);
+ }catch(e){
+  $('ocrstatus').textContent='글자 인식 엔진을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 사진이 흐리거나 기울어져 있으면 인식률이 낮을 수 있어요.';
+ }
 };
 function norm(v){return String(v||'').toLowerCase().replace(/\s/g,'').replace(/[.,，、。]/g,'')}
 function optionsFor(kind,correct){
@@ -209,9 +228,27 @@ function openPhoto(id){
 function renderPhotoItems(){
  let set=photoSets.find(x=>x.id===activePhotoId);if(!set)return;
  let root=$('photoItems');root.innerHTML='';
- if(!set.items.length){root.innerHTML='<p class="small">이 사진에 연결된 한자가 아직 없어요. 아래에서 추가하거나 OCR 결과를 확인해 입력하세요.</p>';return}
+ if(!set.items.length){root.innerHTML='<p class="small">아직 인식된 한자가 없어요. 사진 글자 인식하기를 눌러 주세요.</p>';return}
  let t=document.createElement('table');t.innerHTML='<tr><th>한자</th><th>음</th><th>뜻</th><th></th></tr>';
- set.items.forEach((e,i)=>{let tr=document.createElement('tr');tr.innerHTML=`<td>${esc(e[0])}</td><td>${esc(e[1])}</td><td>${esc(e[2])}</td><td><button class="danger">삭제</button></td>`;tr.querySelector('button').onclick=()=>{set.items.splice(i,1);persistPhotos();renderPhotoItems()};t.append(tr)});root.append(t);
+ set.items.forEach((e,i)=>{
+  let tr=document.createElement('tr');
+  tr.innerHTML=`<td><input aria-label="한자 수정" value="${esc(e[0])}" style="width:58px"></td><td><input aria-label="음 입력" value="${esc(e[1])}" placeholder="음"></td><td><input aria-label="뜻 입력" value="${esc(e[2])}" placeholder="뜻"></td><td><button class="danger">삭제</button></td>`;
+  [0,1,2].forEach(j=>tr.children[j].querySelector('input').addEventListener('change',ev=>{
+   set.items[i][j]=ev.target.value.trim();
+   localStorage.setItem('hanjaPhotoSets',JSON.stringify(photoSets));
+   renderPhotoShelf();
+  }));
+  tr.querySelector('button').onclick=()=>{set.items.splice(i,1);persistPhotos();renderPhotoItems()};
+  t.append(tr);
+ });
+ root.append(t);
+ let complete=set.items.filter(e=>e[0]&&e[1]&&e[2]).length;
+ let note=document.createElement('p');note.className='small';note.textContent=`시험에 사용할 수 있는 한자: ${complete} / ${set.items.length}개 (음과 뜻을 모두 입력한 항목만 출제돼요.)`;root.append(note);
+ if(set.ocrText){
+  let details=document.createElement('details');details.style.marginTop='10px';
+  let summary=document.createElement('summary');summary.textContent='인식된 원문 확인';details.append(summary);
+  let pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';pre.style.fontSize='12px';pre.textContent=set.ocrText;details.append(pre);root.append(details);
+ }
 }
 function renderStats(){
  if(!$('stats'))return;
@@ -345,8 +382,8 @@ $('addToPhoto').onclick=()=>{
  persistPhotos();renderPhotoItems();
 };
 $('quizPhoto').onclick=()=>{
- let set=photoSets.find(x=>x.id===activePhotoId);if(!set||!set.items.length){alert('이 사진에 한자를 먼저 등록해 주세요.');return}
- begin(set.items.map((e,i)=>({e,i})));
+ let set=photoSets.find(x=>x.id===activePhotoId);if(!set||!set.items.some(e=>e[0]&&e[1]&&e[2])){alert('이 사진의 한자에 음과 뜻을 먼저 입력해 주세요.');return}
+ begin(set.items.map((e,i)=>({e,i})).filter(x=>x.e[0]&&x.e[1]&&x.e[2]));
 };
 if(examMode){
  const saved=JSON.parse(localStorage.getItem('hanjaExamSession')||'null');
