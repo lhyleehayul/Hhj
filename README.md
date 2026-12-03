@@ -144,49 +144,85 @@ function render(){
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('add').onclick=()=>{let h=$('newH').value.trim(),s=$('newS').value.trim(),m=$('newM').value.trim();if(!h||!s||!m){alert('한자, 음, 뜻을 모두 입력해 주세요.');return}entries.push([h,s,m]);$('newH').value=$('newS').value=$('newM').value='';save()};
-$('photos').onchange=async e=>{
- const files=Array.from(e.target.files).filter(f=>f.type.startsWith('image/'));
- photos.push(...files);showPhotos();
- for(const f of files){
-  const data=await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f)});
-  photoSets.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name.replace(/\.[^.]+$/,''),fileKey:f.name+'|'+f.size+'|'+f.lastModified,data,items:[],ocrText:''});
+async function normalizeImageFile(file){
+ const isHeic=/\.(heic|heif)$/i.test(file.name)||/image\/hei[cf]/i.test(file.type);
+ if(!isHeic)return file;
+ if(!window.heic2any){
+  await new Promise((ok,no)=>{let sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';sc.onload=ok;sc.onerror=()=>no(new Error('HEIC 변환 도구를 불러오지 못했어요.'));document.head.append(sc)});
  }
- persistPhotos();e.target.value='';
+ const converted=await heic2any({blob:file,toType:'image/jpeg',quality:0.88});
+ const blob=Array.isArray(converted)?converted[0]:converted;
+ return new File([blob],file.name.replace(/\.(heic|heif)$/i,'.jpg'),{type:'image/jpeg',lastModified:file.lastModified});
+}
+$('photos').onchange=async e=>{
+ const originals=Array.from(e.target.files).filter(f=>f.type.startsWith('image/')||/\.(heic|heif)$/i.test(f.name));
+ if(!originals.length)return;
+ $('ocrstatus').textContent='사진을 준비하고 있어요…';
+ try{
+  for(const original of originals){
+   const f=await normalizeImageFile(original);
+   photos.push(f);
+   const data=await new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f)});
+   const fileKey=f.name+'|'+f.size+'|'+f.lastModified;
+   photoSets.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:original.name.replace(/\.[^.]+$/,''),fileKey,data,items:[],ocrText:''});
+  }
+  persistPhotos();showPhotos();$('ocrstatus').textContent=`사진 ${originals.length}장을 준비했어요. 이제 '사진 글자 인식하기'를 눌러 주세요.`;
+ }catch(err){
+  $('ocrstatus').textContent='사진 변환 실패: '+(err.message||'이 파일 형식은 변환할 수 없어요.')+' HEIC 사진은 JPG로 변환해 다시 올려 주세요.';
+ }
+ e.target.value='';
 };
 function showPhotos(){$('preview').innerHTML='';photos.forEach(f=>{let im=document.createElement('img');im.src=URL.createObjectURL(f);im.alt=f.name;$('preview').append(im)});$('ocrstatus').textContent=`선택된 사진 ${photos.length}장`}
 $('clearPhotos').onclick=()=>{photos=[];showPhotos();$('ocrstatus').textContent='사진 선택이 지워졌습니다.'};
 $('drop').ondragover=e=>{e.preventDefault()};$('drop').ondrop=e=>{e.preventDefault();photos.push(...Array.from(e.dataTransfer.files).filter(f=>f.type.startsWith('image/')));showPhotos()};
 $('ocr').onclick=async()=>{
  if(!photos.length){alert('먼저 사진을 선택해 주세요.');return}
- $('ocrstatus').textContent='한자 인식 엔진을 준비하고 있어요. 첫 실행에는 인터넷 연결이 필요합니다.';
+ $('ocrstatus').textContent='한자 인식 엔진을 불러오는 중이에요. 첫 실행에는 언어 데이터 다운로드가 필요해요.';
+ let worker=null;
  try{
-  if(!window.Tesseract){await new Promise((ok,no)=>{let s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=ok;s.onerror=no;document.head.append(s)})}
-  // Korean + Traditional Chinese models are more suitable for Korean worksheets containing Hanja.
-  const worker=await Tesseract.createWorker('kor+chi_tra',1,{logger:m=>{
-   if(m.status)$('ocrstatus').textContent='인식 준비 중: '+m.status+(m.progress?' '+Math.round(m.progress*100)+'%':'');
-  }});
-  let total=0;
+  if(!window.Tesseract){
+   await new Promise((ok,no)=>{
+    let sc=document.createElement('script');
+    sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    sc.onload=ok;sc.onerror=()=>no(new Error('Tesseract 스크립트 다운로드 실패'));document.head.append(sc);
+   });
+  }
+  const logger=m=>{
+   if(m.status)$('ocrstatus').textContent='한자 인식 준비: '+m.status+(m.progress!=null?' '+Math.round(m.progress*100)+'%':'');
+  };
+  worker=await Tesseract.createWorker('kor+chi_tra',1,{
+   logger,
+   workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
+   corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1/tesseract-core.wasm.js',
+   langPath:'https://tessdata.projectnaptha.com/4.0.0'
+  });
+  let total=0,processed=0;
   for(let i=0;i<photos.length;i++){
    const f=photos[i];
    $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
    const result=await worker.recognize(f);
-   const text=result.data.text||'';
-   const chars=[...new Set(text.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g)||[])];
+   const recognized=result.data.text||'';
+   const chars=[...new Set(recognized.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g)||[])];
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
-    set.ocrText=text;
+    set.ocrText=recognized;
     const existing=new Set(set.items.map(x=>x[0]));
     chars.forEach(ch=>{if(!existing.has(ch)){set.items.push([ch,'','']);existing.add(ch);total++}});
+    processed++;
    }
   }
-  await worker.terminate();
+  await worker.terminate();worker=null;
   localStorage.setItem('hanjaPhotoSets',JSON.stringify(photoSets));
   renderPhotoShelf();
-  $('ocrstatus').textContent=`인식이 끝났어요. 한자 후보 ${total}개를 사진별 목록에 추가했어요. 인식이 틀린 글자는 수정하거나 삭제하고, 음과 뜻을 채워 주세요.`;
-  if(photoSets.length)openPhoto(photoSets[photoSets.length-photos.length].id);
- }catch(e){
-  $('ocrstatus').textContent='글자 인식 엔진을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 사진이 흐리거나 기울어져 있으면 인식률이 낮을 수 있어요.';
+  $('ocrstatus').textContent=`인식 완료: ${processed}장 확인, 한자 후보 ${total}개 추가. 사진 보관함에서 음과 뜻을 확인해 주세요.`;
+  if(photos.length){
+   const f=photos[0],key=f.name+'|'+f.size+'|'+f.lastModified,set=photoSets.find(x=>x.fileKey===key);
+   if(set)openPhoto(set.id);
+  }
+ }catch(err){
+  if(worker){try{await worker.terminate()}catch(_){}}
+  $('ocrstatus').textContent='인식 실패: '+(err&&err.message?err.message:String(err))+' / 브라우저에서 외부 OCR 파일 다운로드가 차단됐을 수 있어요. Chrome에서 다시 시도해 주세요.';
  }
 };
 function norm(v){return String(v||'').toLowerCase().replace(/\s/g,'').replace(/[.,，、。]/g,'')}
