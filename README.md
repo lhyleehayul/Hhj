@@ -50,7 +50,7 @@ body.exam-mode #testarea{display:block!important}
 <input id="photos" type="file" accept="image/*" multiple></div>
 <div id="preview"></div>
 <div class="row" style="margin-top:10px"><button id="ocr">사진 글자 인식하기</button><button class="secondary" id="clearPhotos">사진 미리보기 지우기</button></div>
-<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 한자·한글 인식 결과가 틀릴 수 있으므로 아래 목록에서 반드시 확인하고 수정하세요. 첫 실행에는 인터넷 연결이 필요합니다.</p>
+<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 인식한 한자는 사진별 목록에 자동으로 추가돼요. 잘못 인식된 글자는 목록에서 삭제할 수 있어요. 첫 실행에는 인터넷 연결이 필요합니다.</p>
 <div id="ocrstatus" class="small" aria-live="polite"></div>
 <h3 style="margin:18px 0 8px">사진 보관함</h3>
 <p class="small">사진을 올리면 이곳에 사진별로 보관돼요. 사진을 누르면 그 사진에 해당하는 한자만 모아 공부할 수 있어요.</p>
@@ -58,7 +58,8 @@ body.exam-mode #testarea{display:block!important}
 <div id="photoDetail" class="hidden photo-detail">
   <div class="row"><b id="photoTitle">사진 학습</b><button class="secondary" id="closePhoto">보관함으로</button></div>
   <img id="activePhoto" alt="선택한 학습 사진" style="width:100%;max-height:330px;object-fit:contain;background:#f4f6fa;border-radius:12px">
-  <p class="small">이 사진에 포함된 한자 목록</p>
+  <p class="small">인식된 한자는 자동으로 아래 목록에 추가돼요. 잘못 들어온 글자는 삭제 버튼으로 제거하세요.</p>
+  <p class="small">내 한자 목록</p>
   <div id="photoItems"></div>
   <div class="row"><input id="photoH" placeholder="한자"><input id="photoS" placeholder="음"><input id="photoM" placeholder="뜻"></div>
   <button id="addToPhoto" style="margin-top:8px">이 사진에 한자 추가</button>
@@ -143,6 +144,7 @@ function render(){
  renderStats();renderWrong();
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function save(){localStorage.setItem('hanjaEntries',JSON.stringify(entries));render()}
 $('add').onclick=()=>{let h=$('newH').value.trim(),s=$('newS').value.trim(),m=$('newM').value.trim();if(!h||!s||!m){alert('한자, 음, 뜻을 모두 입력해 주세요.');return}entries.push([h,s,m]);$('newH').value=$('newS').value=$('newM').value='';save()};
 async function normalizeImageFile(file){
  const isHeic=/\.(heic|heif)$/i.test(file.name)||/image\/hei[cf]/i.test(file.type);
@@ -202,20 +204,33 @@ $('ocr').onclick=async()=>{
    $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
    const result=await worker.recognize(f);
    const recognized=result.data.text||'';
-   const chars=[...new Set(recognized.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g)||[])];
+   // 신뢰도 낮은 문자는 제외하고, 인식된 한자를 해당 사진 학습 목록에 자동 등록한다.
+   const symbols=result.data.symbols||[];
+   const confidentText=symbols.length
+     ? symbols.filter(x=>Number(x.confidence)>=65).map(x=>x.text||'').join('')
+     : recognized;
+   const chars=[...new Set(confidentText.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g)||[])];
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
     set.ocrText=recognized;
-    const existing=new Set(set.items.map(x=>x[0]));
-    chars.forEach(ch=>{if(!existing.has(ch)){set.items.push([ch,'','']);existing.add(ch);total++}});
+    let addedHere=0;
+    chars.forEach(ch=>{
+     if(set.items.some(e=>e[0]===ch))return;
+     const known=HANJA_GLOSSARY[ch]||['',''];
+     set.items.push([ch,known[0],known[1]]);addedHere++;
+     if(known[0]&&known[1]&&!entries.some(e=>e[0]===ch))entries.push([ch,known[0],known[1]]);
+    });
+    total+=addedHere;
     processed++;
    }
   }
   await worker.terminate();worker=null;
   localStorage.setItem('hanjaPhotoSets',JSON.stringify(photoSets));
+  localStorage.setItem('hanjaEntries',JSON.stringify(entries));
+  render();
   renderPhotoShelf();
-  $('ocrstatus').textContent=`인식 완료: ${processed}장 확인, 한자 후보 ${total}개 추가. 사진 보관함에서 음과 뜻을 확인해 주세요.`;
+  $('ocrstatus').textContent=`인식 완료: ${processed}장 확인, 한자 ${total}자를 사진별 목록에 자동 추가했어요. 사전에 없는 글자는 음과 뜻이 비어 있을 수 있으니 확인해 주세요.`;
   if(photos.length){
    const f=photos[0],key=f.name+'|'+f.size+'|'+f.lastModified,set=photoSets.find(x=>x.fileKey===key);
    if(set)openPhoto(set.id);
@@ -261,6 +276,12 @@ function openPhoto(id){
  $('photoDetail').classList.remove('hidden');$('activePhoto').src=set.data;$('photoTitle').textContent=set.name;
  renderPhotoItems();$('photoDetail').scrollIntoView({behavior:'smooth',block:'start'});
 }
+const HANJA_GLOSSARY={
+ '學':['학','배우다'],'愚':['우','어리석다'],'而':['이','말잇다'],'公':['공','공평하다'],
+ '移':['이','옮기다'],'習':['습','익히다'],'甘':['감','달다'],'不':['불','아니다'],
+ '說':['설','말씀, 기쁘다'],'則':['칙','법칙, 곧'],'恥':['치','부끄럽다'],
+ '螢':['형','반딧불이'],'當':['당','마땅하다'],'盡':['진','다하다'],'雪':['설','눈'],'是':['시','이다']
+};
 function renderPhotoItems(){
  let set=photoSets.find(x=>x.id===activePhotoId);if(!set)return;
  let root=$('photoItems');root.innerHTML='';
