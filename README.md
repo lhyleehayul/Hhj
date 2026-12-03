@@ -198,6 +198,10 @@ $('ocr').onclick=async()=>{
    corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1/tesseract-core.wasm.js',
    langPath:'https://tessdata.projectnaptha.com/4.0.0'
   });
+  await worker.setParameters({
+   tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT,
+   preserve_interword_spaces: '1'
+  });
   let total=0,processed=0;
   for(let i=0;i<photos.length;i++){
    const f=photos[i];
@@ -229,7 +233,7 @@ $('ocr').onclick=async()=>{
   renderPhotoShelf();
   $('ocrstatus').textContent=total
    ? `인식 완료: ${processed}장 확인, 뜻과 (음)이 함께 인식된 한자 ${total}개를 자동 등록했어요.`
-   : '사진은 읽었지만 “한자 뜻(음)” 형식의 항목을 찾지 못했어요. 사진을 똑바로 찍고 글자가 선명한지 확인해 주세요. 무관한 한자는 임의로 등록하지 않았어요.';
+   : '사진 글자는 읽었지만 항목을 짝짓지 못했어요. 이 버전은 줄바꿈이 달라도 한자 + 뜻 + (음)을 찾도록 개선했어요. 그래도 실패하면 사진을 더 가까이, 정면에서 찍어 주세요. 확인되지 않은 글자는 임의로 등록하지 않았어요.';
   if(photos.length){
    const f=photos[0],key=f.name+'|'+f.size+'|'+f.lastModified,set=photoSets.find(x=>x.fileKey===key);
    if(set)openPhoto(set.id);
@@ -242,16 +246,21 @@ $('ocr').onclick=async()=>{
 function parseWorksheetHanja(text){
  const out=[],seen=new Set();
  const hanja='[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]';
- // OCR이 한 줄에 여러 항목을 붙여 읽는 경우도 처리하되, 괄호 속 음이 있는 항목만 인정한다.
- const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣\\s,，、·ㆍ]{0,14}?)\\s*[（(]\\s*([가-힣])\\s*[）)]','g');
- for(const line of String(text||'').split(/\r?\n/)){
-  let m;
-  while((m=re.exec(line))!==null){
-   const h=m[1], meaning=m[2].replace(/[\s,，、·ㆍ]+$/,'').trim(), sound=m[3];
-   if(!meaning||seen.has(h))continue;
-   seen.add(h);out.push([h,meaning,sound]);
-  }
-  re.lastIndex=0;
+ // OCR may put the Hanja, meaning, and parenthesized sound on separate lines.
+ // Match only a Hanja followed by Korean meaning and a parenthesized one-syllable sound.
+ const cleaned=String(text||'')
+  .replace(/[＊*•·]/g,' ')
+  .replace(/[|｜]/g,' ')
+  .replace(/[ \t]+/g,' ')
+  .replace(/\s*\r?\n\s*/g,' ');
+ const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣\\s]{0,18}?)\\s*[（(]\\s*([가-힣])\\s*[）)]','g');
+ let m;
+ while((m=re.exec(cleaned))!==null){
+  const h=m[1],meaning=m[2].replace(/\s+/g,'').trim(),sound=m[3];
+  if(!meaning||seen.has(h))continue;
+  // Reject likely OCR captures that swallowed another label or a long sentence.
+  if(meaning.length>10)continue;
+  seen.add(h);out.push([h,meaning,sound]);
  }
  return out;
 }
