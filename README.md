@@ -208,9 +208,9 @@ $('ocr').onclick=async()=>{
    $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
    const result=await worker.recognize(f);
    const recognized=result.data.text||'';
-   // 이 학습지 형식: 한자 + 뜻 + (음). 괄호 안 한글을 음으로, 앞 한글을 뜻으로 읽는다.
-   // 형식이 확인된 항목만 등록하여 제목/쪽수/설명 문장 등의 한자 오인식을 막는다.
-   const parsed=parseWorksheetHanja(recognized);
+   // 전체 텍스트만 이어 붙이지 않고 OCR 단어의 화면 좌표를 이용해 같은 높이의 항목을 먼저 묶는다.
+   // 여러 열로 배열된 교재에서 같은 줄의 각 항목을 분리하기 위한 처리다.
+   const parsed=parseWorksheetHanja(recognized,result.data.words||[]);
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
@@ -233,7 +233,7 @@ $('ocr').onclick=async()=>{
   renderPhotoShelf();
   $('ocrstatus').textContent=total
    ? `인식 완료: ${processed}장 확인, 뜻과 (음)이 함께 인식된 한자 ${total}개를 자동 등록했어요.`
-   : '사진 글자는 읽었지만 항목을 짝짓지 못했어요. 이 버전은 줄바꿈이 달라도 한자 + 뜻 + (음)을 찾도록 개선했어요. 그래도 실패하면 사진을 더 가까이, 정면에서 찍어 주세요. 확인되지 않은 글자는 임의로 등록하지 않았어요.';
+   : '사진은 읽었지만 한자·뜻·(음)을 연결하지 못했어요. 여러 열의 책 배열을 고려해 OCR 단어의 위치와 같은 높이의 글자를 묶어 분석했지만, 인식 결과에 괄호 속 음이 잡히지 않았을 수 있어요. 확인되지 않은 글자는 임의로 등록하지 않았어요.';
   if(photos.length){
    const f=photos[0],key=f.name+'|'+f.size+'|'+f.lastModified,set=photoSets.find(x=>x.fileKey===key);
    if(set)openPhoto(set.id);
@@ -243,24 +243,36 @@ $('ocr').onclick=async()=>{
   $('ocrstatus').textContent='인식 실패: '+(err&&err.message?err.message:String(err))+' / 브라우저에서 외부 OCR 파일 다운로드가 차단됐을 수 있어요. Chrome에서 다시 시도해 주세요.';
  }
 };
-function parseWorksheetHanja(text){
+function parseWorksheetHanja(text,words=[]){
  const out=[],seen=new Set();
  const hanja='[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]';
- // OCR may put the Hanja, meaning, and parenthesized sound on separate lines.
- // Match only a Hanja followed by Korean meaning and a parenthesized one-syllable sound.
- const cleaned=String(text||'')
-  .replace(/[＊*•·]/g,' ')
-  .replace(/[|｜]/g,' ')
-  .replace(/[ \t]+/g,' ')
-  .replace(/\s*\r?\n\s*/g,' ');
- const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣\\s]{0,18}?)\\s*[（(]\\s*([가-힣])\\s*[）)]','g');
- let m;
- while((m=re.exec(cleaned))!==null){
-  const h=m[1],meaning=m[2].replace(/\s+/g,'').trim(),sound=m[3];
-  if(!meaning||seen.has(h))continue;
-  // Reject likely OCR captures that swallowed another label or a long sentence.
-  if(meaning.length>10)continue;
-  seen.add(h);out.push([h,meaning,sound]);
+ const addFromLine=line=>{
+  // 공백·OCR 줄바꿈·괄호 주변 간격을 허용한다.
+  const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣\\s]{0,16}?)\\s*[（(]\\s*([가-힣])\\s*[）)]','g');
+  let m;
+  while((m=re.exec(line))!==null){
+   const h=m[1],meaning=m[2].replace(/\s+/g,'').trim(),sound=m[3];
+   if(!meaning||meaning.length>9||seen.has(h))continue;
+   // 제목·설명 문장에 섞인 한자를 줄이기 위해 짧은 뜻 + 괄호 속 한 음 조건을 모두 요구한다.
+   seen.add(h);out.push([h,meaning,sound]);
+  }
+ };
+ // 1) Tesseract 단어 좌표로 같은 가로줄을 묶는다. 각 열의 항목이 한 줄에 나란히 놓인 책에 적합하다.
+ const usable=words.filter(w=>w&&w.text&&w.bbox&&String(w.text).trim());
+ if(usable.length){
+  const sorted=usable.map(w=>({text:String(w.text).trim(),x:(w.bbox.x0+w.bbox.x1)/2,y:(w.bbox.y0+w.bbox.y1)/2,h:Math.max(1,w.bbox.y1-w.bbox.y0)}))
+   .sort((a,b)=>a.y-b.y||a.x-b.x);
+  const rows=[];
+  for(const w of sorted){
+   let row=rows.find(r=>Math.abs(r.y-w.y)<=Math.max(12,Math.min(30,(r.h+w.h)*0.65)));
+   if(!row){row={y:w.y,h:w.h,items:[]};rows.push(row)}
+   row.items.push(w);row.y=row.items.reduce((n,v)=>n+v.y,0)/row.items.length;row.h=Math.max(row.h,w.h);
+  }
+  rows.forEach(r=>addFromLine(r.items.sort((a,b)=>a.x-b.x).map(v=>v.text).join(' ')));
+ }
+ // 2) 좌표 정보가 부족하거나 OCR 단어가 분리된 경우 원문 줄 단위로 재시도한다.
+ if(!out.length){
+  String(text||'').split(/\r?\n/).forEach(line=>addFromLine(line.replace(/[＊*•·|｜]/g,' ')));
  }
  return out;
 }
