@@ -204,22 +204,19 @@ $('ocr').onclick=async()=>{
    $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
    const result=await worker.recognize(f);
    const recognized=result.data.text||'';
-   // 신뢰도 낮은 문자는 제외하고, 인식된 한자를 해당 사진 학습 목록에 자동 등록한다.
-   const symbols=result.data.symbols||[];
-   const confidentText=symbols.length
-     ? symbols.filter(x=>Number(x.confidence)>=65).map(x=>x.text||'').join('')
-     : recognized;
-   const chars=[...new Set(confidentText.match(/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g)||[])];
+   // 이 학습지 형식: 한자 + 뜻 + (음). 괄호 안 한글을 음으로, 앞 한글을 뜻으로 읽는다.
+   // 형식이 확인된 항목만 등록하여 제목/쪽수/설명 문장 등의 한자 오인식을 막는다.
+   const parsed=parseWorksheetHanja(recognized);
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
     set.ocrText=recognized;
     let addedHere=0;
-    chars.forEach(ch=>{
+    parsed.forEach(item=>{
+     const [ch,meaning,sound]=item;
      if(set.items.some(e=>e[0]===ch))return;
-     const known=HANJA_GLOSSARY[ch]||['',''];
-     set.items.push([ch,known[0],known[1]]);addedHere++;
-     if(known[0]&&known[1]&&!entries.some(e=>e[0]===ch))entries.push([ch,known[0],known[1]]);
+     set.items.push([ch,sound,meaning]);addedHere++;
+     if(!entries.some(e=>e[0]===ch))entries.push([ch,sound,meaning]);
     });
     total+=addedHere;
     processed++;
@@ -230,7 +227,9 @@ $('ocr').onclick=async()=>{
   localStorage.setItem('hanjaEntries',JSON.stringify(entries));
   render();
   renderPhotoShelf();
-  $('ocrstatus').textContent=`인식 완료: ${processed}장 확인, 한자 ${total}자를 사진별 목록에 자동 추가했어요. 사전에 없는 글자는 음과 뜻이 비어 있을 수 있으니 확인해 주세요.`;
+  $('ocrstatus').textContent=total
+   ? `인식 완료: ${processed}장 확인, 뜻과 (음)이 함께 인식된 한자 ${total}개를 자동 등록했어요.`
+   : '사진은 읽었지만 “한자 뜻(음)” 형식의 항목을 찾지 못했어요. 사진을 똑바로 찍고 글자가 선명한지 확인해 주세요. 무관한 한자는 임의로 등록하지 않았어요.';
   if(photos.length){
    const f=photos[0],key=f.name+'|'+f.size+'|'+f.lastModified,set=photoSets.find(x=>x.fileKey===key);
    if(set)openPhoto(set.id);
@@ -240,6 +239,22 @@ $('ocr').onclick=async()=>{
   $('ocrstatus').textContent='인식 실패: '+(err&&err.message?err.message:String(err))+' / 브라우저에서 외부 OCR 파일 다운로드가 차단됐을 수 있어요. Chrome에서 다시 시도해 주세요.';
  }
 };
+function parseWorksheetHanja(text){
+ const out=[],seen=new Set();
+ const hanja='[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]';
+ // OCR이 한 줄에 여러 항목을 붙여 읽는 경우도 처리하되, 괄호 속 음이 있는 항목만 인정한다.
+ const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣\\s,，、·ㆍ]{0,14}?)\\s*[（(]\\s*([가-힣])\\s*[）)]','g');
+ for(const line of String(text||'').split(/\r?\n/)){
+  let m;
+  while((m=re.exec(line))!==null){
+   const h=m[1], meaning=m[2].replace(/[\s,，、·ㆍ]+$/,'').trim(), sound=m[3];
+   if(!meaning||seen.has(h))continue;
+   seen.add(h);out.push([h,meaning,sound]);
+  }
+  re.lastIndex=0;
+ }
+ return out;
+}
 function norm(v){return String(v||'').toLowerCase().replace(/\s/g,'').replace(/[.,，、。]/g,'')}
 function optionsFor(kind,correct){
  let vals=[correct];
