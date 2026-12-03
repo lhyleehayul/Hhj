@@ -29,6 +29,10 @@ table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}td,th{b
 .photo-card img{width:100%;height:105px;object-fit:cover;border-radius:8px}.photo-card .delete-photo{margin-top:7px;width:100%;padding:7px;background:#fff0f0;color:#a32c35}
 .photo-detail{border:1px solid #dfe4ee;background:#fafbfe;border-radius:14px;padding:12px;margin:12px 0}
 .small{font-size:12px;color:#727b8b}.hidden{display:none!important}
+body.exam-mode .wrap>header,body.exam-mode .wrap>.panel,body.exam-mode .wrap>p{display:none!important}
+body.exam-mode .quiz>h2,body.exam-mode .quiz>.row,body.exam-mode #start,body.exam-mode #result{display:none!important}
+body.exam-mode .quiz{max-width:650px;margin:4vh auto;padding:22px}
+body.exam-mode #testarea{display:block!important}
 @media(max-width:520px){body{padding:10px}.answergrid{grid-template-columns:1fr}header,.panel,.quiz{padding:15px}}
 </style>
 </head>
@@ -110,6 +114,8 @@ let wrongNotes=JSON.parse(localStorage.getItem('hanjaWrongNotes')||'{}');
 let photoSets=JSON.parse(localStorage.getItem('hanjaPhotoSets')||'[]');
 let activePhotoId=null, testStartedAt=null, activeDifficulty='easy', testRecorded=false; 
 let testHistory=JSON.parse(localStorage.getItem('hanjaTestHistory')||'[]');
+const examMode=new URLSearchParams(location.search).get('exam')==='1';
+if(examMode)document.body.classList.add('exam-mode');
 function saveStats(){localStorage.setItem('hanjaStats',JSON.stringify(stats));localStorage.setItem('hanjaWrongNotes',JSON.stringify(wrongNotes));renderStats()}
 function render(){
  $('count').textContent=`등록 한자 ${entries.length}개`;$('left').textContent=`남은 문제 ${queue.length?Math.max(0,queue.length-idx):0}개`;
@@ -217,8 +223,16 @@ function renderWrong(){
 function begin(src){
  if(!src.length){alert('시험 볼 한자가 없습니다. 먼저 한자를 등록해 주세요.');return}
  if($('order').value==='shuffle')src.sort(()=>Math.random()-.5);
+ const difficulty=$('difficulty').value;
+ if(!examMode){
+  localStorage.setItem('hanjaExamSession',JSON.stringify({src,difficulty,created:Date.now()}));
+  const url=location.href.split('?')[0]+'?exam=1';
+  const win=window.open(url,'hanjaExamWindow');
+  if(!win){alert('새 창이 차단됐어요. 브라우저 설정에서 팝업을 허용해 주세요.');return}
+  return;
+ }
  queue=src;idx=0;score=0;wrong=[];testStartedAt=new Date();testRecorded=false;
- activeDifficulty=$('difficulty').value;
+ activeDifficulty=difficulty;
  $('result').textContent='';$('testarea').classList.remove('hidden');showQuestion();
 }
 $('start').onclick=()=>{
@@ -301,5 +315,12 @@ $('quizPhoto').onclick=()=>{
  let set=photoSets.find(x=>x.id===activePhotoId);if(!set||!set.items.length){alert('이 사진에 한자를 먼저 등록해 주세요.');return}
  begin(set.items.map((e,i)=>({e,i})));
 };
-renderPhotoShelf();render();
+if(examMode){
+ const saved=JSON.parse(localStorage.getItem('hanjaExamSession')||'null');
+ if(saved&&Array.isArray(saved.src)&&saved.src.length){
+  activeDifficulty=saved.difficulty||'easy';queue=saved.src;idx=0;score=0;wrong=[];testStartedAt=new Date();testRecorded=false;
+  $('testarea').classList.remove('hidden');showQuestion();
+ }else{$('testarea').classList.remove('hidden');$('hanja').textContent='시험 정보가 없어요.';$('feedback').textContent='원래 창에서 시험을 다시 시작해 주세요.'}
+}else{renderPhotoShelf();render();}
+window.addEventListener('storage',e=>{if(['hanjaStats','hanjaWrongNotes','hanjaTestHistory'].includes(e.key)){stats=JSON.parse(localStorage.getItem('hanjaStats')||'{"attempts":0,"correct":0,"byItem":{}}');wrongNotes=JSON.parse(localStorage.getItem('hanjaWrongNotes')||'{}');testHistory=JSON.parse(localStorage.getItem('hanjaTestHistory')||'[]');renderStats();renderWrong();}});
 </script></body></html>
