@@ -198,20 +198,30 @@ $('ocr').onclick=async()=>{
    corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1/tesseract-core.wasm.js',
    langPath:'https://tessdata.projectnaptha.com/4.0.0'
   });
-  await worker.setParameters({
-   tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT,
-   preserve_interword_spaces: '1'
-  });
+  await worker.setParameters({preserve_interword_spaces:'1'});
   let total=0,processed=0;
   for(let i=0;i<photos.length;i++){
    const f=photos[i];
    $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
-   const result=await worker.recognize(f);
-   const recognized=result.data.text||'';
-   // Tesseract가 나눈 줄 정보도 함께 사용한다. 교재처럼 여러 열로 배치된 경우
-   // 전체 텍스트를 한 덩어리로 붙이는 것보다 줄 단위 후보를 먼저 찾는 편이 안정적이다.
-   const lineText=(result.data.lines||[]).map(line=>line.text||'').filter(Boolean).join('\n');
-   const parsed=parseWorksheetHanja([lineText,recognized].filter(Boolean).join('\n'));
+   // 다단 편집 교과서는 한 가지 페이지 분할 방식에서 글자 순서가 섞일 수 있어
+   // 단일 블록·희소 텍스트·자동 레이아웃을 각각 읽고 결과를 합친다.
+   let allText=[], parsedAll=[], seenChars=new Set();
+   for(const mode of [Tesseract.PSM.SPARSE_TEXT,Tesseract.PSM.AUTO,Tesseract.PSM.SINGLE_BLOCK]){
+    await worker.setParameters({tessedit_pageseg_mode:mode,preserve_interword_spaces:'1'});
+    const result=await worker.recognize(f);
+    const recognized=result.data.text||'';
+    const lineText=(result.data.lines||[]).map(line=>line.text||'').filter(Boolean).join('\n');
+    allText.push(recognized);
+    const parsed=parseWorksheetHanja([lineText,recognized].filter(Boolean).join('\n'));
+    parsed.forEach(item=>{if(!seenChars.has(item[0])){seenChars.add(item[0]);parsedAll.push(item)}});
+    // 한자 자체가 잘못 읽혀도 뜻과 괄호 속 음이 정확하면 참고 사전에서
+    // 유일하게 일치하는 한자를 복구한다. 사전에 없는 항목은 추측하지 않는다.
+    recoverHanjaFromGloss([lineText,recognized].filter(Boolean).join('\n')).forEach(item=>{
+     if(!seenChars.has(item[0])){seenChars.add(item[0]);parsedAll.push(item)}
+    });
+   }
+   const recognized=allText.join('\n--- OCR 재시도 ---\n');
+   const parsed=parsedAll;
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
@@ -280,6 +290,19 @@ function parseWorksheetHanja(text){
  const lines=String(text||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
  for(const line of lines)addFromStream(line);
  addFromStream(lines.join(' '));
+ return out;
+}
+function recoverHanjaFromGloss(text){
+ const out=[],seen=new Set();
+ const normalized=String(text||'').replace(/[（]/g,'(').replace(/[）]/g,')');
+ const re=/([가-힣][가-힣\s,，、·ㆍ]{0,18})\s*\(\s*([가-힣])\s*\)/g;
+ for(const m of normalized.matchAll(re)){
+  const gloss=m[1].replace(/[,，、·ㆍ]/g,' ').replace(/\s+/g,' ').trim();
+  const sound=m[2];
+  const key=norm(gloss);
+  const matches=Object.entries(HANJA_REFERENCE).filter(([h,r])=>r.sound===sound&&r.meanings.some(v=>norm(v)===key));
+  if(matches.length===1&&!seen.has(matches[0][0])){seen.add(matches[0][0]);out.push([matches[0][0],gloss,sound]);}
+ }
  return out;
 }
 function norm(v){return String(v||'').toLowerCase().replace(/\s/g,'').replace(/[.,，、。]/g,'')}
@@ -499,7 +522,7 @@ function renderReview(){
   card.className='review-card '+(a.correct?'correct':'incorrect');
   let status=a.correct?'✓ 정답':'✕ 오답';
   card.innerHTML=`<div class="review-status">${status} · ${i+1}번 문제</div>
-    <div style="font-size:27px;font-weight:700;margin:4px 0">${esc(a.hanja)}</div>
+  <div style="font-size:27px;font-weight:700;margin:4px 0">${esc(a.hanja)}</div>
     <div>내 답: ${esc(a.userAnswer)}</div>
     <div>정답: ${esc(a.meaning)} · ${esc(a.sound)}</div>`;
   root.append(card);
