@@ -50,7 +50,7 @@ body.exam-mode #testarea{display:block!important}
 <input id="photos" type="file" accept="image/*" multiple></div>
 <div id="preview"></div>
 <div class="row" style="margin-top:10px"><button id="ocr">사진 글자 인식하기</button><button class="secondary" id="clearPhotos">사진 미리보기 지우기</button></div>
-<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 한자→뜻→(음) 순서로 추출하고, 내장 참고 사전으로 2차 대조합니다. 참고 사전에 없는 글자는 '확인 필요'로 표시됩니다. 첫 실행에는 인터넷 연결이 필요합니다.</p>
+<p class="small">사진 인식은 브라우저에서 Tesseract OCR을 불러와 처리합니다. 한자→뜻→(음) 순서로 추출하고, 내장 참고 목록으로 2차 대조합니다. 전체 사전 검색은 아니며, 참고 목록에 없는 글자는 '확인 필요'로 표시됩니다. 첫 실행에는 인터넷 연결이 필요합니다.</p>
 <div id="ocrstatus" class="small" aria-live="polite"></div>
 <h3 style="margin:18px 0 8px">사진 보관함</h3>
 <p class="small">사진을 올리면 이곳에 사진별로 보관돼요. 사진을 누르면 그 사진에 해당하는 한자만 모아 공부할 수 있어요.</p>
@@ -208,9 +208,10 @@ $('ocr').onclick=async()=>{
    $('ocrstatus').textContent=`사진 ${i+1}/${photos.length} 인식 중…`;
    const result=await worker.recognize(f);
    const recognized=result.data.text||'';
-   // 전체 텍스트만 이어 붙이지 않고 OCR 단어의 화면 좌표를 이용해 같은 높이의 항목을 먼저 묶는다.
-   // 여러 열로 배열된 교재에서 같은 줄의 각 항목을 분리하기 위한 처리다.
-   const parsed=parseWorksheetHanja(recognized);
+   // Tesseract가 나눈 줄 정보도 함께 사용한다. 교재처럼 여러 열로 배치된 경우
+   // 전체 텍스트를 한 덩어리로 붙이는 것보다 줄 단위 후보를 먼저 찾는 편이 안정적이다.
+   const lineText=(result.data.lines||[]).map(line=>line.text||'').filter(Boolean).join('\n');
+   const parsed=parseWorksheetHanja([lineText,recognized].filter(Boolean).join('\n'));
    const key=f.name+'|'+f.size+'|'+f.lastModified;
    const set=photoSets.find(x=>x.fileKey===key);
    if(set){
@@ -246,24 +247,39 @@ $('ocr').onclick=async()=>{
 };
 function parseWorksheetHanja(text){
  const out=[],seen=new Set();
- // The expected book pattern is strictly: Hanja -> Korean meaning -> (one-syllable sound).
- // OCR line breaks and spaces are treated as separators; screen coordinates are not used.
- const stream=String(text||'')
+ const hanjaRe=/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/g;
+ const cleanMeaning=v=>String(v||'')
   .replace(/[＊*•·|｜]/g,' ')
-  .replace(/[（]/g,'(').replace(/[）]/g,')')
-  .replace(/\r?\n/g,' ')
-  .replace(/[ \t]+/g,' ')
-  .trim();
- const hanja='[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]';
- const re=new RegExp('('+hanja+')\\s*([가-힣][가-힣 ,·;]{0,22}?)\\s*\\(\\s*([가-힣])\\s*\\)','g');
- let m;
- while((m=re.exec(stream))!==null){
-  const h=m[1],meaning=m[2].replace(/[\s,;·]+/g,' ').trim(),sound=m[3];
-  if(!meaning||meaning.length>18||seen.has(h))continue;
-  // Reject fragments that look like section headings or page labels.
-  if(/^(신습한자|함께성장하는|오늘의행사)$/.test(meaning.replace(/\s/g,'')))continue;
-  seen.add(h);out.push([h,meaning,sound]);
- }
+  .replace(/[0-9０-９]/g,' ')
+  .replace(/[.,，、。:：;；_~～]/g,' ')
+  .replace(/[^가-힣\s]/g,' ')
+  .replace(/\s+/g,' ').trim();
+ const addFromStream=stream=>{
+  const normalized=String(stream||'').replace(/[（]/g,'(').replace(/[）]/g,')');
+  const matches=[...normalized.matchAll(hanjaRe)];
+  for(let i=0;i<matches.length;i++){
+   const hit=matches[i],h=hit[0],begin=hit.index+1;
+   const end=i+1<matches.length?matches[i+1].index:normalized.length;
+   const segment=normalized.slice(begin,end);
+   // 해당 한자 뒤쪽에서 가장 가까운 괄호 음을 찾는다. 다음 한자 전까지만
+   // 조사하므로 옆 항목의 뜻·음을 잘못 연결하는 일을 줄인다.
+   const soundMatch=segment.match(/[（(]\s*([가-힣])\s*[）)]/);
+   if(!soundMatch)continue;
+   const rawMeaning=segment.slice(0,soundMatch.index);
+   const meaning=cleanMeaning(rawMeaning);
+   const sound=soundMatch[1];
+   if(!meaning||meaning.length>20||seen.has(h))continue;
+   // 페이지 번호와 단원 제목 등은 뜻으로 등록하지 않는다.
+   if(/^(신습한자|함께성장하는|오늘의행사|오늘의학습)$/.test(meaning.replace(/\s/g,'')))continue;
+   // 뜻은 최소 한 글자 이상의 한글이어야 하며, 숫자·기호만 있는 후보는 제외한다.
+   if(!/[가-힣]/.test(meaning))continue;
+   seen.add(h);out.push([h,meaning,sound]);
+  }
+ };
+ // OCR 줄별로 먼저 검사한 뒤 전체 텍스트를 검사한다. 중복 한자는 한 번만 남긴다.
+ const lines=String(text||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+ for(const line of lines)addFromStream(line);
+ addFromStream(lines.join(' '));
  return out;
 }
 function norm(v){return String(v||'').toLowerCase().replace(/\s/g,'').replace(/[.,，、。]/g,'')}
@@ -355,9 +371,10 @@ const HANJA_REFERENCE={
 };
 function verifyWithDictionary(h,sound,meaning){
  const ref=HANJA_REFERENCE[h];
- if(!ref)return {status:'확인 필요',detail:'내장 참고 사전에 없는 한자'};
+ if(!ref)return {status:'확인 필요',detail:'내장 참고 목록에 없는 한자'};
  const sameSound=norm(ref.sound)===norm(sound);
- const sameMeaning=ref.meanings.some(v=>norm(v)===norm(meaning));
+ const normalizedMeaning=norm(meaning);
+ const sameMeaning=ref.meanings.some(v=>normalizedMeaning===norm(v)||normalizedMeaning.includes(norm(v)));
  if(sameSound&&sameMeaning)return {status:'사전 일치',detail:'한자·음·뜻이 참고 사전과 일치'};
  if(!sameSound&&!sameMeaning)return {status:'불일치',detail:`사전: ${ref.meanings.join(' / ')} · ${ref.sound}`};
  if(!sameSound)return {status:'음 확인 필요',detail:`사전 음: ${ref.sound}`};
